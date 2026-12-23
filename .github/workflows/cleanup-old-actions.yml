@@ -1,0 +1,56 @@
+name: cleanup-old-actions
+
+"on":
+  push:
+    branches:
+      - cleanup-actions
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old workflow runs, artifacts, and caches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+
+          echo "Deleting all workflow runs except current run $CURRENT_RUN"
+
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[].id' |
+          while read -r id; do
+            if [ "$id" = "$CURRENT_RUN" ]; then
+              echo "skip current run $id"
+              continue
+            fi
+            echo "delete run $id"
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null || echo "failed run $id"
+            sleep 0.2
+          done
+
+          echo "Deleting remaining artifacts"
+
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq '.artifacts[].id' |
+          while read -r id; do
+            echo "delete artifact $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" >/dev/null || echo "failed artifact $id"
+          done
+
+          echo "Deleting remaining caches"
+
+          gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[].id' |
+          while read -r id; do
+            echo "delete cache $id"
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" >/dev/null || echo "failed cache $id"
+          done
+
+          echo "Done."
